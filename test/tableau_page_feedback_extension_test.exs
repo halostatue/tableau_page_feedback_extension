@@ -160,7 +160,9 @@ defmodule TableauPageFeedbackExtensionTest do
       {:ok, result} = TableauPageFeedbackExtension.pre_build(token)
 
       [post] = result.posts
-      assert post.feedback_urls.issue =~ URI.encode_www_form("https://example.com/hello\n\n---\nExtra")
+
+      assert post.feedback_urls.issue =~
+               URI.encode_www_form("https://example.com/hello\n\n---\nExtra")
     end
 
     test "uses custom host" do
@@ -223,6 +225,39 @@ defmodule TableauPageFeedbackExtensionTest do
       assert length(String.split(log, "discussion feedback disabled")) == 2
     end
 
+    test "issue: nil disables issue feedback without a warning" do
+      token =
+        build_token(
+          posts: [build_page(title: "Hello")],
+          config: %{github: %{issue: nil, discussion: %{category: "General"}}}
+        )
+
+      log =
+        capture_log(fn ->
+          {:ok, result} = TableauPageFeedbackExtension.pre_build(token)
+
+          [post] = result.posts
+          assert Map.keys(post.feedback_urls) == [:discussion]
+        end)
+
+      assert log == ""
+    end
+
+    test "discussion: nil disables discussion feedback without a warning" do
+      token =
+        build_token(posts: [build_page(title: "Hello")], config: %{github: %{discussion: nil}})
+
+      log =
+        capture_log(fn ->
+          {:ok, result} = TableauPageFeedbackExtension.pre_build(token)
+
+          [post] = result.posts
+          assert Map.keys(post.feedback_urls) == [:issue]
+        end)
+
+      assert log == ""
+    end
+
     test "handles nil posts collection" do
       token = Map.delete(build_token(), :posts)
 
@@ -245,7 +280,12 @@ defmodule TableauPageFeedbackExtensionTest do
 
   describe "pre_write/1" do
     test "replaces $feedback:issue markers" do
-      page = build_page(title: "Hello", permalink: "/hello", body: ~s(<a href="$feedback:issue">Report</a>))
+      page =
+        build_page(
+          title: "Hello",
+          permalink: "/hello",
+          body: ~s(<a href="$feedback:issue">Report</a>)
+        )
 
       token =
         build_token(
@@ -261,13 +301,20 @@ defmodule TableauPageFeedbackExtensionTest do
     end
 
     test "replaces $feedback:discussion markers" do
-      page = build_page(title: "Hello", permalink: "/hello", body: ~s(<a href="$feedback:discussion">Discuss</a>))
+      page =
+        build_page(
+          title: "Hello",
+          permalink: "/hello",
+          body: ~s(<a href="$feedback:discussion">Discuss</a>)
+        )
 
       token =
         build_token(
           posts: [page],
           config: %{github: %{discussion: %{category: "General"}}},
-          site_pages: [%{permalink: "/hello", body: ~s(<a href="$feedback:discussion">Discuss</a>)}]
+          site_pages: [
+            %{permalink: "/hello", body: ~s(<a href="$feedback:discussion">Discuss</a>)}
+          ]
         )
 
       {:ok, result} = process_pipeline(token)
@@ -283,7 +330,9 @@ defmodule TableauPageFeedbackExtensionTest do
       token =
         build_token(
           posts: [page],
-          site_pages: [%{permalink: "/hello", body: ~s(<a href="$feedback:discussion">Discuss</a>)}]
+          site_pages: [
+            %{permalink: "/hello", body: ~s(<a href="$feedback:discussion">Discuss</a>)}
+          ]
         )
 
       log =
@@ -329,6 +378,64 @@ defmodule TableauPageFeedbackExtensionTest do
       {:ok, result} = process_pipeline(token)
 
       assert get_page_body(result) == "unchanged"
+    end
+
+    test "preserves other attributes and non-anchor elements" do
+      body = ~s(<p>Text <a class="btn" href="$feedback:issue">Report</a></p>)
+      page = build_page(title: "Hello", permalink: "/hello", body: body)
+      token = build_token(posts: [page], site_pages: [%{permalink: "/hello", body: body}])
+
+      {:ok, result} = process_pipeline(token)
+
+      body = get_page_body(result)
+      assert body =~ ~s(class="btn")
+      assert body =~ "<p>Text "
+      assert body =~ "issues/new?"
+      refute body =~ "$feedback:issue"
+    end
+
+    test "leaves non-marker hrefs, unknown types and case-mismatched markers alone" do
+      body =
+        ~s(<a href="/other">a</a><a href="$feedback:bogus">b</a><a href="$feedback:Issue">c</a>)
+
+      page = build_page(title: "Hello", permalink: "/hello", body: body)
+      token = build_token(posts: [page], site_pages: [%{permalink: "/hello", body: body}])
+
+      {:ok, result} = process_pipeline(token)
+
+      assert get_page_body(result) == body
+    end
+
+    test "returns pages without markers byte-for-byte" do
+      body = ~s(<!DOCTYPE html><p>One<br>Two</p>)
+      page = build_page(title: "Hello", permalink: "/hello", body: body)
+      token = build_token(posts: [page], site_pages: [%{permalink: "/hello", body: body}])
+
+      {:ok, result} = process_pipeline(token)
+
+      assert get_page_body(result) == body
+    end
+
+    test "preserves the leading doctype" do
+      body = ~s(<!DOCTYPE html><html><body><a href="$feedback:issue">Report</a></body></html>)
+      page = build_page(title: "Hello", permalink: "/hello", body: body)
+      token = build_token(posts: [page], site_pages: [%{permalink: "/hello", body: body}])
+
+      {:ok, result} = process_pipeline(token)
+
+      body = get_page_body(result)
+      assert String.starts_with?(body, "<!DOCTYPE html><html>")
+      assert body =~ "issues/new?"
+    end
+
+    test "does not add a doctype when the body has none" do
+      body = ~s(<a href="$feedback:issue">Report</a>)
+      page = build_page(title: "Hello", permalink: "/hello", body: body)
+      token = build_token(posts: [page], site_pages: [%{permalink: "/hello", body: body}])
+
+      {:ok, result} = process_pipeline(token)
+
+      refute get_page_body(result) =~ ~r/doctype/i
     end
   end
 end

@@ -203,32 +203,31 @@ defmodule TableauPageFeedbackExtension do
 
     for {type, required} <- @forges[forge].types, reduce: [] do
       acc ->
-        missing = Map.keys(required) -- Map.keys(Map.get(forge_config, type, %{}))
+        case missing_config(required, Map.get(forge_config, type, %{})) do
+          :disabled ->
+            acc
 
-        if missing == [] do
-          [type | acc]
-        else
-          Logger.warning("#{type} feedback disabled: missing #{Enum.join(missing, ", ")}")
-          acc
+          [] ->
+            [type | acc]
+
+          missing ->
+            Logger.warning("#{type} feedback disabled: missing #{Enum.join(missing, ", ")}")
+            acc
         end
     end
   end
+
+  # An explicit `type: nil` disables the type without a warning.
+  defp missing_config(_required, nil), do: :disabled
+  defp missing_config(required, type_config), do: Map.keys(required) -- Map.keys(type_config)
 
   defp build_url(:github, :issue, host, repo, title, body, _type_config) do
     query = URI.encode_query(%{"title" => title, "body" => body})
     "https://#{host}/#{repo}/issues/new?#{query}"
   end
 
-  defp build_url(:github, :discussion, host, repo, title, body, type_config) do
-    params = %{"title" => title, "body" => body}
-
-    params =
-      case Map.get(type_config, :category) do
-        nil -> params
-        category -> Map.put(params, "category", category)
-      end
-
-    query = URI.encode_query(params)
+  defp build_url(:github, :discussion, host, repo, title, body, %{category: category}) do
+    query = URI.encode_query(%{"title" => title, "body" => body, "category" => category})
     "https://#{host}/#{repo}/discussions/new?#{query}"
   end
 
@@ -253,20 +252,38 @@ defmodule TableauPageFeedbackExtension do
         page
 
       urls ->
-        case Floki.parse_document(page.body) do
-          {:ok, html} ->
-            body =
-              html
-              |> Floki.traverse_and_update(&replace_marker(&1, urls))
-              |> Floki.raw_html()
-
-            put_in(page.body, body)
-
-          {:error, reason} ->
-            Logger.warning("Failed to parse HTML for page #{page.permalink}: #{inspect(reason)}")
-
-            page
+        if String.contains?(page.body, "$feedback:") do
+          rewrite_markers(page, urls)
+        else
+          page
         end
+    end
+  end
+
+  defp rewrite_markers(page, urls) do
+    case Floki.parse_document(page.body) do
+      {:ok, html} ->
+        body =
+          html
+          |> Floki.traverse_and_update(&replace_marker(&1, urls))
+          |> Floki.raw_html()
+
+        put_in(page.body, leading_doctype(page.body) <> body)
+
+      # coveralls-ignore-start - the default Floki parser never returns an error
+      {:error, reason} ->
+        Logger.warning("Failed to parse HTML for page #{page.permalink}: #{inspect(reason)}")
+
+        page
+        # coveralls-ignore-stop
+    end
+  end
+
+  # Floki discards the doctype when parsing, so carry it over from the original body.
+  defp leading_doctype(body) do
+    case Regex.run(~r/\A\s*<!doctype[^>]*>/i, body) do
+      [doctype] -> doctype
+      nil -> ""
     end
   end
 
@@ -322,14 +339,14 @@ defmodule TableauPageFeedbackExtension do
     end
   end
 
-  defp validate_type_config(_type, required, _type_config) when required == %{}, do: :ok
-
   defp validate_type_config(type, required, type_config) do
     Enum.reduce_while(required, :ok, fn {key, spec}, :ok ->
       case {spec, Map.get(type_config, key)} do
         {{:required, _}, nil} -> {:halt, {:error, "#{type}.#{key} is required"}}
+        # coveralls-ignore-next-line - no forge declares an optional field yet
         {_, nil} -> {:cont, :ok}
         {{:required, expected}, value} -> validate_value(type, key, expected, value)
+        # coveralls-ignore-next-line - no forge declares an optional field yet
         {expected, value} -> validate_value(type, key, expected, value)
       end
     end)
