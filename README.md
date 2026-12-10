@@ -4,7 +4,8 @@
 [![Apache 2.0][shield-licence]][licence] ![Coveralls][shield-coveralls]
 
 - code :: <https://github.com/halostatue/tableau_page_feedback_extension>
-- issues :: <https://github.com/halostatue/tableau_page_feedback_extension/issues>
+- issues ::
+  <https://github.com/halostatue/tableau_page_feedback_extension/issues>
 
 A [Tableau][tableau] extension that generates feedback links (issues,
 discussions) for pages and posts. Each displayable page gets a `feedback_urls`
@@ -41,7 +42,8 @@ config :tableau, TableauPageFeedbackExtension,
 - `:repo` (required) — Repository slug (`"owner/repo"`).
 - `:host` — Override the forge host. Defaults to `"github.com"`.
 - `:title_prefix` — String prepended to the page title in the feedback title.
-- `:body_suffix` — Additional text appended after the page URL in the feedback body.
+- `:body_suffix` — Additional text appended after the page URL in the feedback
+  body.
 
 ### Forge-Specific Configuration
 
@@ -55,9 +57,9 @@ required config are disabled with a warning.
 
 ### Feedback Types by Forge
 
-| Forge    | Types                    |
-| -------- | ------------------------ |
-| `:github` | `issue`, `discussion`   |
+| Forge     | Types                 |
+| --------- | --------------------- |
+| `:github` | `issue`, `discussion` |
 
 ## Usage
 
